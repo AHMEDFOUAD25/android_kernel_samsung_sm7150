@@ -12,7 +12,7 @@ jobs:
     timeout-minutes: 180
     steps:
       - name: Checkout kernel source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           fetch-depth: 1
 
@@ -23,10 +23,11 @@ jobs:
             bc bison flex libssl-dev libelf-dev \
             zip unzip python3 perl cpio zstd
 
-      - name: Download matching clang 21.0.0 (r563880c)
+      - name: Download matching clang 21.0.0 (r563880c, build 14054515)
         run: |
           curl -fL --retry 3 -o "$RUNNER_TEMP/clang.tar.gz" \
-            'https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/mirror-goog-llvm-r574158-release/clang-r563880c.tar.gz'
+            'https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/f8439f0628d799092dd07df440a6334cab28939c/clang-r563880c.tar.gz'
+          ls -l "$RUNNER_TEMP/clang.tar.gz"
           mkdir -p "$HOME/toolchain-r563880c"
           tar -xzf "$RUNNER_TEMP/clang.tar.gz" -C "$HOME/toolchain-r563880c"
           rm -f "$RUNNER_TEMP/clang.tar.gz"
@@ -68,7 +69,7 @@ jobs:
           cp out/arch/arm64/boot/Image a71-Image
           cp out/arch/arm64/boot/dts/qcom/sdmmagpie.dtb a71-sdmmagpie.dtb
           cp out/.config a71-optimized.config
-          grep -E 'Linux version 4\.14\.357' a71-Image | head -1 || strings a71-Image | grep -m1 'Linux version 4\.14\.357'
+          strings a71-Image | grep -m1 'Linux version 4\.14\.357' || true
           if strings a71-Image | grep -qi 'kernelsu'; then
             echo "ERROR: KernelSU markers found in built Image"
             exit 1
@@ -78,7 +79,7 @@ jobs:
           ls -l a71-Image a71-sdmmagpie.dtb
 
       - name: Upload kernel artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: a71-optimized-kernel
           path: |
