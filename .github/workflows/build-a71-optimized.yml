@@ -1,0 +1,90 @@
+name: Build a71 optimized stock kernel
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - a71-optimized
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Checkout kernel source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            bc bison flex libssl-dev libelf-dev \
+            zip unzip python3 perl cpio zstd
+
+      - name: Download matching clang 21.0.0 (r563880c)
+        run: |
+          curl -fL --retry 3 -o "$RUNNER_TEMP/clang.tar.gz" \
+            'https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/mirror-goog-llvm-r574158-release/clang-r563880c.tar.gz'
+          mkdir -p "$HOME/toolchain-r563880c"
+          tar -xzf "$RUNNER_TEMP/clang.tar.gz" -C "$HOME/toolchain-r563880c"
+          rm -f "$RUNNER_TEMP/clang.tar.gz"
+          echo "$HOME/toolchain-r563880c/bin" >> "$GITHUB_PATH"
+          "$HOME/toolchain-r563880c/bin/clang" --version
+
+      - name: Generate optimized a71 config
+        run: |
+          cat arch/arm64/configs/sdmmagpie_defconfig \
+              arch/arm64/configs/a71.config \
+              arch/arm64/configs/a71_perf.config \
+              > arch/arm64/configs/tmp_a71_defconfig
+          printf '\nCONFIG_THINLTO=y\n# CONFIG_LTO_NONE is not set\nCONFIG_LTO_CLANG=y\n' \
+              >> arch/arm64/configs/tmp_a71_defconfig
+          make O=out ARCH=arm64 LLVM=1 tmp_a71_defconfig
+          rm -f arch/arm64/configs/tmp_a71_defconfig
+
+          echo "== key config values =="
+          grep -E '^(CONFIG_|# CONFIG_)(HZ=|HZ_300|HZ_100|DEFAULT_IOSCHED|DEFAULT_DEADLINE|DEFAULT_CFQ|CPU_FREQ_DEFAULT_GOV_[A-Z]+|KFENCE|SCHED_DEBUG|BUG_ON_DATA_CORRUPTION|LTO_CLANG|THINLTO|MODULE_SIG_FORCE|LOCALVERSION|LOCALVERSION_AUTO)=' out/.config || true
+          grep -E 'KFENCE|SCHED_DEBUG|CPU_FREQ_DEFAULT_GOV|DEFAULT_DEADLINE|DEFAULT_IOSCHED' out/.config
+
+          RELEASE="$(make -s O=out ARCH=arm64 LLVM=1 kernelrelease)"
+          echo "kernel release: $RELEASE"
+          test "$RELEASE" = "4.14.357-openela-g2594b230272a"
+
+      - name: Build kernel Image and DTB
+        run: |
+          make -j"$(nproc)" O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
+            LLVM=1 LLVM_IAS=1 \
+            DTC_EXT="$(pwd)/tools/dtc" CONFIG_BUILD_ARM64_DT_OVERLAY=y \
+            Image
+          make -j"$(nproc)" O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
+            LLVM=1 LLVM_IAS=1 \
+            DTC_EXT="$(pwd)/tools/dtc" CONFIG_BUILD_ARM64_DT_OVERLAY=y \
+            dtbs
+
+      - name: Verify and stage outputs
+        run: |
+          cp out/arch/arm64/boot/Image a71-Image
+          cp out/arch/arm64/boot/dts/qcom/sdmmagpie.dtb a71-sdmmagpie.dtb
+          cp out/.config a71-optimized.config
+          grep -E 'Linux version 4\.14\.357' a71-Image | head -1 || strings a71-Image | grep -m1 'Linux version 4\.14\.357'
+          if strings a71-Image | grep -qi 'kernelsu'; then
+            echo "ERROR: KernelSU markers found in built Image"
+            exit 1
+          fi
+          sha256sum a71-Image a71-sdmmagpie.dtb a71-optimized.config > a71-optimized-sha256.txt
+          cat a71-optimized-sha256.txt
+          ls -l a71-Image a71-sdmmagpie.dtb
+
+      - name: Upload kernel artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: a71-optimized-kernel
+          path: |
+            a71-Image
+            a71-sdmmagpie.dtb
+            a71-optimized.config
+            a71-optimized-sha256.txt
+          retention-days: 14
+          if-no-files-found: error
