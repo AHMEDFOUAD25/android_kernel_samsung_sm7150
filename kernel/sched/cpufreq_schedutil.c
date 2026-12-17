@@ -379,7 +379,7 @@ static inline bool sugov_cpu_is_busy(struct sugov_cpu *sg_cpu) { return false; }
 #endif /* CONFIG_NO_HZ_COMMON */
 
 #define NL_RATIO 75
-#define DEFAULT_HISPEED_LOAD 90
+#define DEFAULT_HISPEED_LOAD 80
 static void sugov_walt_adjust(struct sugov_cpu *sg_cpu, unsigned long *util,
 			      unsigned long *max)
 {
@@ -972,7 +972,15 @@ static int sugov_init(struct cpufreq_policy *policy)
 	tunables->down_rate_limit_us =
 				cpufreq_policy_transition_delay_us(policy);
 	tunables->hispeed_load = DEFAULT_HISPEED_LOAD;
-	tunables->hispeed_freq = 0;
+	/*
+	 * a71: land load bursts on a high mid-cluster OPP instead of
+	 * stepping through the whole table. Big cluster caps at 2.2 GHz,
+	 * little cluster at 1.8 GHz.
+	 */
+	if (policy->cpuinfo.max_freq > 2000000)
+		tunables->hispeed_freq = 1708800;
+	else
+		tunables->hispeed_freq = 1497600;
 
 	policy->governor_data = sg_policy;
 	sg_policy->tunables = tunables;
